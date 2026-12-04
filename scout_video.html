@@ -94,11 +94,22 @@ const WEAPONS = {
     name: '관통 레이저', icon: '🔆',
     lv: [{cd:2.6,w:10,dmg:35},{cd:2.4,w:14,dmg:45},{cd:2.2,w:18,dmg:55},{cd:2.0,w:22,dmg:70},{cd:1.7,w:30,dmg:90}],
     desc: ['일직선의 모든 적을 관통하는 레이저','두께·피해 증가','두께·피해 증가','두께·피해 증가, 쿨타임 단축','레이저 대폭 강화']
+  },
+  interceptor: {
+    name: '인터셉터', icon: '🛸',
+    lv: [{n:1,cd:.6,dmg:8},{n:2,cd:.6,dmg:8},{n:2,cd:.5,dmg:11},{n:3,cd:.5,dmg:11},{n:4,cd:.42,dmg:14}],
+    desc: ['맵을 날아다니며 적을 공격하는 소형 드론 공격기','인터셉터 +1','피해량 증가, 연사 속도 증가','인터셉터 +1','인터셉터 +1, 피해·연사 증가']
+  },
+  storm: {
+    name: '스톰', icon: '🌩️',
+    lv: [{cd:4.0,r:75,dmg:6,dur:3},{cd:3.8,r:85,dmg:8,dur:3},{cd:3.5,r:95,dmg:10,dur:3.5},{cd:3.2,r:110,dmg:13,dur:3.5},{cd:3.0,r:120,dmg:16,dur:4,n:2}],
+    desc: ['적이 몰린 곳에 번개 폭풍을 일으켜 지속 피해','범위·피해 증가','범위·피해·지속시간 증가','범위·피해 증가, 쿨타임 단축','스톰 2개 동시 생성, 피해 증가']
   }
 };
 const PASSIVES = {
   speed:    { name: '추진기', icon: '👟', desc: '이동 속도 +10%' },
-  maxhp:    { name: '장갑판', icon: '🛡️', desc: '최대 체력 +20, 체력 20 회복' },
+  maxhp:    { name: '장갑판', icon: '🩹', desc: '최대 체력 +20, 체력 30 회복 (체력은 업그레이드로만 회복)' },
+  shield:   { name: '쉴드 강화', icon: '🛡️', desc: '최대 쉴드 +25, 쉴드 회복 속도 +25%' },
   magnet:   { name: '자석', icon: '🧲', desc: '경험치 흡수 범위 +30%' },
   cooldown: { name: '냉각 장치', icon: '❄️', desc: '모든 무기 쿨타임 -8%' },
   damage:   { name: '화력 강화', icon: '🔥', desc: '모든 무기 피해 +12%' }
@@ -127,7 +138,7 @@ const ENEMY_TYPES = {
 
 // ================== 게임 상태 ==================
 let state = 'title';
-let player, enemies, bullets, missiles, eBullets, gems, particles, texts, rings, bolts, beams;
+let player, enemies, bullets, missiles, eBullets, gems, particles, texts, rings, bolts, beams, drones, storms;
 let weapons, passives, timers, time, kills, spawnTimer, nextBoss, pendingLevels, shake, orbitAngle;
 let best = Number(localStorage.getItem('scoutBest') || 0);
 const keys = {};
@@ -136,10 +147,11 @@ let joy = null;
 const stars = Array.from({ length: 140 }, () => ({ x: Math.random(), y: Math.random(), z: rand(.2, 1) }));
 
 function newGame() {
-  player = { x: W / 2, y: H / 2, r: 13, baseSpeed: 220, speed: 220, hp: 100, maxHp: 100,
-             inv: 0, angle: -Math.PI / 2, magnet: 90, cdMul: 1, dmgMul: 1, level: 1, xp: 0, xpNext: 5 };
+  player = { x: W / 2, y: H / 2, r: 13, baseSpeed: 230, speed: 230, hp: 100, maxHp: 100,
+             shield: 80, maxShield: 80, shieldRegen: 15, shieldDelay: 0,
+             inv: 0, angle: -Math.PI / 2, magnet: 110, cdMul: 1, dmgMul: 1, level: 1, xp: 0, xpNext: 5 };
   enemies = []; bullets = []; missiles = []; eBullets = []; gems = [];
-  particles = []; texts = []; rings = []; bolts = []; beams = [];
+  particles = []; texts = []; rings = []; bolts = []; beams = []; drones = []; storms = [];
   weapons = { vulcan: 1 }; passives = {}; timers = {};
   time = 0; kills = 0; spawnTimer = 0; nextBoss = 150; pendingLevels = 0; shake = 0; orbitAngle = 0;
   state = 'play';
@@ -149,7 +161,9 @@ function newGame() {
 function applyPassives() {
   const lv = id => passives[id] || 0;
   player.speed  = player.baseSpeed * (1 + 0.1 * lv('speed'));
-  player.magnet = 90 * (1 + 0.3 * lv('magnet'));
+  player.magnet = 110 * (1 + 0.3 * lv('magnet'));
+  player.maxShield = 80 + 25 * lv('shield');
+  player.shieldRegen = 15 * (1 + 0.25 * lv('shield'));
   player.cdMul  = 1 - 0.08 * lv('cooldown');
   player.dmgMul = 1 + 0.12 * lv('damage');
 }
@@ -163,7 +177,7 @@ function spawnEnemy(typeId) {
   else if (side === 1) { x = W + m; y = rand(-m, H + m); }
   else if (side === 2) { x = rand(-m, W + m); y = H + m; }
   else { x = -m; y = rand(-m, H + m); }
-  const scale = 1 + time / 110;
+  const scale = 1 + time / 180;
   const hp = t.hp * (t.boss ? 1 + time / 300 : scale);
   enemies.push({ type: typeId, def: t, boss: !!t.boss, x, y, r: t.r, hp, maxHp: hp, speed: t.speed * rand(.9, 1.1),
                  dmg: t.dmg, xp: t.xp, color: t.color, core: t.core, ang: 0, flash: 0, hitCd: 0,
@@ -173,8 +187,8 @@ function spawnEnemy(typeId) {
 function spawnWave(dt) {
   spawnTimer -= dt;
   if (spawnTimer <= 0 && enemies.length < 320) {
-    spawnTimer = Math.max(0.12, 0.9 - time * 0.005);
-    const count = 1 + Math.floor(time / 45);
+    spawnTimer = Math.max(0.25, 1.2 - time * 0.004);
+    const count = 1 + Math.floor(time / 75);
     for (let i = 0; i < count; i++) {
       const r = Math.random();
       const bug = Math.random() < 0.55; // 벌레가 조금 더 많이 나옴
@@ -215,7 +229,7 @@ function hurt(e, dmg) {
     const n = e.boss ? 12 : 1;
     for (let i = 0; i < n; i++)
       gems.push({ x: e.x + rand(-20, 20) * (n > 1), y: e.y + rand(-20, 20) * (n > 1), v: e.xp / n * (n > 1 ? 5 : 1), sp: 0 });
-    if (Math.random() < 0.012) gems.push({ x: e.x, y: e.y, heal: true, sp: 0 });
+    if (Math.random() < 0.03) gems.push({ x: e.x, y: e.y, heal: true, sp: 0 });
   }
 }
 
@@ -234,7 +248,7 @@ function addText(x, y, text, color, size, big = false) {
 function fireWeapons(dt) {
   for (const id in weapons) {
     const s = WEAPONS[id].lv[weapons[id] - 1];
-    if (id === 'orbit') continue;
+    if (id === 'orbit' || id === 'interceptor') continue;
     timers[id] = (timers[id] || 0) - dt;
     if (timers[id] > 0) continue;
     const target = nearestEnemy(player.x, player.y, id === 'vulcan' ? 520 : Infinity);
@@ -281,6 +295,20 @@ function fireWeapons(dt) {
         const along = dx * c + dy * sn, perp = Math.abs(-dx * sn + dy * c);
         if (along > 0 && perp < s.w / 2 + e.r) hurt(e, s.dmg);
       }
+    } else if (id === 'storm') {
+      const cands = enemies.filter(e => !e.dead && e.x > 0 && e.x < W && e.y > 0 && e.y < H);
+      if (!cands.length) { timers[id] = 0.3; continue; }
+      for (let k = 0; k < (s.n || 1); k++) {
+        // 무작위 후보 중 주변에 적이 가장 많은 곳에 생성
+        let spot = null, bestCnt = -1;
+        for (let j = 0; j < 12; j++) {
+          const c = cands[Math.floor(Math.random() * cands.length)];
+          let cnt = 0;
+          for (const o of cands) if (Math.hypot(o.x - c.x, o.y - c.y) < s.r) cnt++;
+          if (cnt > bestCnt) { bestCnt = cnt; spot = c; }
+        }
+        storms.push({ x: spot.x, y: spot.y, r: s.r, dmg: s.dmg, life: s.dur, max: s.dur, tick: 0 });
+      }
     }
   }
 }
@@ -321,6 +349,8 @@ function update(dt) {
   player.x = Math.max(player.r, Math.min(W - player.r, player.x));
   player.y = Math.max(player.r, Math.min(H - player.r, player.y));
   player.inv = Math.max(0, player.inv - dt);
+  player.shieldDelay -= dt;
+  if (player.shieldDelay <= 0) player.shield = Math.min(player.maxShield, player.shield + player.shieldRegen * dt);
   shake = Math.max(0, shake - dt * 30);
 
   spawnWave(dt);
@@ -352,7 +382,7 @@ function update(dt) {
     if (sh && onScreen) {
       e.shootCd -= dt;
       if (e.shootCd <= 0) {
-        e.shootCd = sh.cd * rand(.85, 1.15);
+        e.shootCd = sh.cd * rand(1.3, 1.7); // (난이도) 적 사격 간격 늘림
         for (let i = 0; i < sh.n; i++) {
           const a = e.ang + (i - (sh.n - 1) / 2) * 0.22;
           eBullets.push({ x: e.x, y: e.y, vx: Math.cos(a) * sh.speed, vy: Math.sin(a) * sh.speed,
@@ -424,6 +454,42 @@ function update(dt) {
   }
   eBullets = eBullets.filter(b => b.life > 0);
 
+  // 인터셉터 (맵을 날아다니는 드론 공격기)
+  if (weapons.interceptor) {
+    const s = WEAPONS.interceptor.lv[weapons.interceptor - 1];
+    while (drones.length < s.n) drones.push({ x: player.x, y: player.y, a: rand(0, 6.28), orb: rand(0, 6.28), cd: rand(0, s.cd), target: null });
+    for (const d of drones) {
+      if (!d.target || d.target.dead || Math.hypot(d.target.x - player.x, d.target.y - player.y) > 420)
+        d.target = nearestEnemy(d.x, d.y, 320);
+      if (d.target && Math.hypot(d.target.x - player.x, d.target.y - player.y) > 420) d.target = null;
+      d.orb += dt * 2.5;
+      const cx = d.target ? d.target.x : player.x, cy = d.target ? d.target.y : player.y;
+      const rad = d.target ? 80 : 55;
+      const tx = cx + Math.cos(d.orb) * rad, ty = cy + Math.sin(d.orb) * rad;
+      const want = Math.atan2(ty - d.y, tx - d.x);
+      const diff = Math.atan2(Math.sin(want - d.a), Math.cos(want - d.a));
+      d.a += Math.max(-8 * dt, Math.min(8 * dt, diff));
+      d.x += Math.cos(d.a) * 310 * dt;
+      d.y += Math.sin(d.a) * 310 * dt;
+      d.cd -= dt;
+      if (d.target && d.cd <= 0 && Math.hypot(d.target.x - d.x, d.target.y - d.y) < 260) {
+        d.cd = s.cd * player.cdMul;
+        const a = Math.atan2(d.target.y - d.y, d.target.x - d.x);
+        bullets.push({ x: d.x, y: d.y, vx: Math.cos(a) * 620, vy: Math.sin(a) * 620, dmg: s.dmg, life: .6, color: '#7df9ff', size: 2 });
+      }
+    }
+  }
+
+  // 스톰 (지속 피해 지역)
+  for (const st of storms) {
+    st.life -= dt; st.tick -= dt;
+    if (st.tick <= 0) {
+      st.tick = 0.25;
+      for (const e of enemies) if (!e.dead && Math.hypot(e.x - st.x, e.y - st.y) < st.r + e.r) hurt(e, st.dmg);
+    }
+  }
+  storms = storms.filter(s => s.life > 0);
+
   enemies = enemies.filter(e => !e.dead);
 
   // 경험치 구슬
@@ -436,7 +502,10 @@ function update(dt) {
     }
     if (d < player.r + 8) {
       g.got = true;
-      if (g.heal) { player.hp = Math.min(player.maxHp, player.hp + 25); addText(player.x, player.y - 20, '+25', '#7dff9b', 16); }
+      if (g.heal) { // 쉴드 배터리: 쉴드 즉시 충전 (체력은 회복 안 됨)
+        player.shield = Math.min(player.maxShield, player.shield + 40);
+        addText(player.x, player.y - 20, '쉴드 +40', '#5ce1ff', 16);
+      }
       else gainXp(g.v);
     }
   }
@@ -457,10 +526,14 @@ function update(dt) {
 
 function damagePlayer(d) {
   if (player.inv > 0 || state !== 'play') return;
-  player.hp -= d;
-  player.inv = 0.6;
-  shake = 8;
-  explode(player.x, player.y, '#8ecae6', 8);
+  // 쉴드가 먼저 피해를 흡수하고, 남은 피해만 체력으로
+  const absorbed = Math.min(player.shield, d);
+  player.shield -= absorbed;
+  player.hp -= d - absorbed;
+  player.shieldDelay = 3; // 3초간 피격이 없으면 쉴드 재충전 시작
+  player.inv = 0.9;
+  shake = absorbed === d ? 4 : 8;
+  explode(player.x, player.y, absorbed === d ? '#5ce1ff' : '#ff6b6b', 8);
   if (player.hp <= 0) { player.hp = 0; gameOver(); }
 }
 
@@ -469,7 +542,7 @@ function gainXp(v) {
   while (player.xp >= player.xpNext) {
     player.xp -= player.xpNext;
     player.level++;
-    player.xpNext = Math.floor(5 + player.level * 4 + Math.pow(player.level, 1.5));
+    player.xpNext = Math.floor(5 + player.level * 3 + Math.pow(player.level, 1.3));
     pendingLevels++;
   }
 }
@@ -517,8 +590,9 @@ function choose(i) {
   if (c.kind === 'weapon') weapons[c.id] = c.lv + 1;
   else if (c.kind === 'passive') {
     passives[c.id] = c.lv + 1;
-    if (c.id === 'maxhp') { player.maxHp += 20; player.hp = Math.min(player.maxHp, player.hp + 20); }
+    if (c.id === 'maxhp') { player.maxHp += 20; player.hp = Math.min(player.maxHp, player.hp + 30); }
     applyPassives();
+    if (c.id === 'shield') player.shield = Math.min(player.maxShield, player.shield + 25);
   } else player.hp = Math.min(player.maxHp, player.hp + 50);
   pendingLevels--;
   if (pendingLevels > 0) showLevelUp();
@@ -575,6 +649,14 @@ function drawStars(dt) {
 
 function drawPlayer() {
   const p = player;
+  // 쉴드 막
+  if (p.shield > 0) {
+    const k = p.shield / p.maxShield;
+    ctx.strokeStyle = `rgba(92,168,255,${0.25 + 0.45 * k})`;
+    ctx.fillStyle = `rgba(92,168,255,${0.08 * k})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 24, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
   ctx.save();
   ctx.translate(p.x, p.y);
   ctx.rotate(p.angle);
@@ -729,9 +811,9 @@ function drawEnemy(e) {
 function drawWorld() {
   // 경험치
   for (const g of gems) {
-    ctx.fillStyle = g.heal ? '#7dff9b' : (g.v >= 4 ? '#ffd166' : '#5ce1e6');
+    ctx.fillStyle = g.heal ? '#5ca8ff' : (g.v >= 4 ? '#ffd166' : '#7dffb0');
     ctx.beginPath();
-    if (g.heal) { ctx.arc(g.x, g.y, 6, 0, Math.PI * 2); }
+    if (g.heal) { ctx.rect(g.x - 4, g.y - 6, 8, 12); }
     else { ctx.moveTo(g.x, g.y - 6); ctx.lineTo(g.x + 4, g.y); ctx.lineTo(g.x, g.y + 6); ctx.lineTo(g.x - 4, g.y); }
     ctx.fill();
   }
@@ -742,6 +824,30 @@ function drawWorld() {
     ctx.lineWidth = 4;
     ctx.beginPath(); ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2); ctx.stroke();
     ctx.globalAlpha = 1;
+  }
+  // 스톰
+  for (const st of storms) {
+    const fade = Math.min(1, st.life * 2, (st.max - st.life) * 4);
+    const g = ctx.createRadialGradient(st.x, st.y, 0, st.x, st.y, st.r);
+    g.addColorStop(0, `rgba(120,140,255,${0.35 * fade})`);
+    g.addColorStop(1, `rgba(80,60,200,${0.12 * fade})`);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = `rgba(170,190,255,${0.6 * fade})`; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2); ctx.stroke();
+    // 안쪽에서 번쩍이는 번개 줄기
+    ctx.strokeStyle = `rgba(230,235,255,${0.9 * fade})`; ctx.lineWidth = 2;
+    for (let k = 0; k < 4; k++) {
+      let a = rand(0, Math.PI * 2), rr = rand(0, st.r * 0.5);
+      let x = st.x + Math.cos(a) * rr, y = st.y + Math.sin(a) * rr;
+      ctx.beginPath(); ctx.moveTo(x, y);
+      for (let s = 0; s < 4; s++) {
+        x += rand(-st.r * 0.3, st.r * 0.3); y += rand(-st.r * 0.3, st.r * 0.3);
+        if (Math.hypot(x - st.x, y - st.y) > st.r) break;
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
   }
   enemies.forEach(drawEnemy);
   // 레이저
@@ -761,8 +867,19 @@ function drawWorld() {
     ctx.beginPath(); b.pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
   }
   // 탄환
-  ctx.fillStyle = '#fff3b0';
-  for (const b of bullets) { ctx.beginPath(); ctx.arc(b.x, b.y, 3, 0, Math.PI * 2); ctx.fill(); }
+  for (const b of bullets) {
+    ctx.fillStyle = b.color || '#fff3b0';
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.size || 3, 0, Math.PI * 2); ctx.fill();
+  }
+  // 인터셉터 드론
+  for (const d of drones) {
+    ctx.save(); ctx.translate(d.x, d.y); ctx.rotate(d.a);
+    ctx.fillStyle = 'rgba(125,249,255,.25)';
+    ctx.beginPath(); ctx.arc(0, 0, 9, 0, Math.PI * 2); ctx.fill();
+    poly([[8, 0], [-5, -6], [-2, 0], [-5, 6]], '#d8fbff');
+    ell(1, 0, 2, 1.5, '#219ebc');
+    ctx.restore();
+  }
   for (const b of eBullets) {
     ctx.fillStyle = b.color;
     ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
@@ -810,13 +927,18 @@ function drawHUD() {
   ctx.textAlign = 'center'; ctx.fillText(fmtTime(time), W / 2, 36);
   ctx.textAlign = 'left'; ctx.fillText(`Lv ${player.level}`, 16, 36);
   ctx.textAlign = 'right'; ctx.fillText(`💀 ${kills}`, W - 16, 36);
-  // 체력 바
-  ctx.fillStyle = '#300'; ctx.fillRect(16, 46, 160, 10);
-  ctx.fillStyle = player.hp / player.maxHp > .3 ? '#7dff9b' : '#ff6b6b';
-  ctx.fillRect(16, 46, 160 * player.hp / player.maxHp, 10);
+  // 쉴드 바 + 체력 바
   ctx.font = '12px system-ui, "Malgun Gothic", sans-serif';
-  ctx.fillStyle = '#ccd'; ctx.textAlign = 'left';
-  ctx.fillText(`${Math.ceil(player.hp)} / ${player.maxHp}`, 182, 55);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#0b2140'; ctx.fillRect(16, 46, 160, 9);
+  ctx.fillStyle = '#5ca8ff'; ctx.fillRect(16, 46, 160 * player.shield / player.maxShield, 9);
+  ctx.fillStyle = '#9cc8ff';
+  ctx.fillText(`쉴드 ${Math.floor(player.shield)} / ${player.maxShield}`, 182, 55);
+  ctx.fillStyle = '#300'; ctx.fillRect(16, 60, 160, 9);
+  ctx.fillStyle = player.hp / player.maxHp > .3 ? '#7dff9b' : '#ff6b6b';
+  ctx.fillRect(16, 60, 160 * player.hp / player.maxHp, 9);
+  ctx.fillStyle = '#ccd';
+  ctx.fillText(`체력 ${Math.ceil(player.hp)} / ${player.maxHp}`, 182, 69);
   // 보유 무기
   ctx.font = '15px system-ui, "Malgun Gothic", sans-serif';
   let x = 16;
