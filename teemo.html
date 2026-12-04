@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>띠모의 대모험</title>
+<style>
+  :root { color-scheme: dark; --gold:#f7d77b; --green:#8ed36b; }
+  * { box-sizing:border-box }
+  body {
+    margin:0; min-height:100vh; display:grid; place-items:center; padding:18px;
+    font-family:system-ui,-apple-system,"Malgun Gothic",sans-serif;
+    color:#f8f3df; background:radial-gradient(ellipse at top,#345a3b,#14251e 72%);
+  }
+  .game { width:min(960px,100%); }
+  header { display:flex; justify-content:space-between; align-items:end; gap:12px; margin:0 0 12px; flex-wrap:wrap }
+  h1 { margin:0; color:var(--gold); font-size:clamp(27px,5vw,42px); text-shadow:0 3px #573c24 }
+  .sub { color:#c5d8b4; font-size:13px; margin-top:4px }
+  .stats { display:flex; gap:8px; flex-wrap:wrap }
+  .stat { background:#1b3428; border:1px solid #66865c; border-radius:12px; padding:8px 12px; min-width:86px; text-align:center }
+  .stat b { display:block; color:var(--gold); font-size:19px }
+  .stage { position:relative; border:3px solid #a7c878; border-radius:18px; overflow:hidden; box-shadow:0 16px 45px #07140e99; background:#294b32 }
+  canvas { display:block; width:100%; height:auto; image-rendering:pixelated; touch-action:none }
+  .overlay { position:absolute; inset:0; display:grid; place-items:center; text-align:center; padding:20px; background:#10251bd9 }
+  .panel { max-width:470px; background:#203d2d; border:2px solid #a7c878; border-radius:18px; padding:24px; box-shadow:0 10px 35px #0008 }
+  .panel h2 { color:var(--gold); margin:0 0 8px; font-size:28px }
+  .panel p { line-height:1.6; color:#e1ebd5 }
+  button { cursor:pointer; border:0; border-radius:12px; padding:12px 20px; color:#26321e; background:var(--gold); font-weight:800; font-size:16px; box-shadow:0 4px #a57b38 }
+  button:active { transform:translateY(2px); box-shadow:0 2px #a57b38 }
+  .help { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:12px; color:#c5d8b4; font-size:13px; flex-wrap:wrap }
+  .mobile { display:none; gap:8px; margin-top:12px; justify-content:center }
+  .mobile button { min-width:62px; padding:12px; background:#d7e9b9 }
+  @media (pointer:coarse) { .mobile { display:flex } }
+</style>
+</head>
+<body>
+<main class="game">
+  <header>
+    <div><h1>🍄 띠모의 대모험</h1><div class="sub">작은 정찰병의 버섯 수집 대작전!</div></div>
+    <div class="stats">
+      <div class="stat">버섯 <b id="score">0 / 12</b></div>
+      <div class="stat">목숨 <b id="lives">❤️❤️❤️</b></div>
+      <div class="stat">시간 <b id="time">0</b></div>
+    </div>
+  </header>
+  <div class="stage">
+    <canvas id="game" width="800" height="500" aria-label="띠모의 대모험 게임 화면"></canvas>
+    <div class="overlay" id="overlay">
+      <div class="panel">
+        <h2 id="overTitle">모험을 시작할까?</h2>
+        <p id="overText">숲속에 흩어진 버섯 12개를 모아보세요.<br>몬스터와 독버섯을 피하고, 맵 곳곳을 탐험하세요!</p>
+        <button id="start">모험 시작!</button>
+      </div>
+    </div>
+  </div>
+  <div class="help"><span>이동: 방향키 또는 WASD · 몬스터를 피해 버섯을 모으세요!</span><span>팁: 황금 버섯은 보너스 점수 ✨</span></div>
+  <div class="mobile">
+    <button data-key="ArrowLeft">◀</button><button data-key="ArrowUp">▲</button>
+    <button data-key="ArrowDown">▼</button><button data-key="ArrowRight">▶</button>
+  </div>
+</main>
+<script>
+(() => {
+ const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+ const $=id=>document.getElementById(id);
+ const W=canvas.width,H=canvas.height;
+ const keys={}; let player, mushrooms, enemies, hazards, score, lives, elapsed, running=false, last=0, invuln=0;
+ const rand=(a,b)=>Math.random()*(b-a)+a;
+ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ function reset(){
+   player={x:80,y:80,r:15,speed:210,face:1};
+   mushrooms=[]; enemies=[]; hazards=[]; score=0; lives=3; elapsed=0; invuln=0;
+   for(let i=0;i<12;i++) mushrooms.push({x:rand(55,745),y:rand(55,445),r:10,gold:i===11});
+   for(let i=0;i<5;i++) enemies.push({x:rand(180,730),y:rand(70,430),r:17,vx:rand(-85,85),vy:rand(-85,85),phase:rand(0,6)});
+   for(let i=0;i<5;i++) hazards.push({x:rand(70,730),y:rand(60,440),r:13});
+   updateHUD();
+ }
+ function updateHUD(){ $('score').textContent=score+' / 12'; $('lives').textContent='❤️'.repeat(lives)+'🖤'.repeat(3-lives); $('time').textContent=Math.floor(elapsed)+'초'; }
+ function start(){reset();running=true;$('overlay').style.display='none';last=performance.now();requestAnimationFrame(loop)}
+ function end(win){
+   running=false; $('overTitle').textContent=win?'대모험 성공! 🎉':'앗! 모험 실패…';
+   $('overText').innerHTML=win?`버섯을 모두 모았어요!<br>기록: ${Math.floor(elapsed)}초 · 정말 훌륭한 정찰이야!`:`버섯 ${score}개를 모았어요.<br>다시 도전해서 숲의 영웅이 되어봐요!`;
+   $('start').textContent='다시 도전'; $('overlay').style.display='grid';
+ }
+ function circle(x,y,r,color){ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill()}
+ function draw(){
+   ctx.clearRect(0,0,W,H);
+   // forest floor
+   ctx.fillStyle='#31583a';ctx.fillRect(0,0,W,H);
+   for(let y=18;y<H;y+=42) for(let x=15;x<W;x+=48){
+     ctx.fillStyle=((x+y)/42|0)%2?'#386443':'#345d3e';ctx.fillRect(x,y,25,2);
+   }
+   // bushes / trees around the edge
+   for(let i=0;i<24;i++){let x=(i*137+35)%W,y=(i*83+25)%H;circle(x,y,18,'#24472f');circle(x-5,y-5,10,'#47794a')}
+   // paths
+   ctx.strokeStyle='#8c8052';ctx.lineWidth=34;ctx.globalAlpha=.35;ctx.beginPath();ctx.moveTo(0,390);ctx.quadraticCurveTo(250,280,400,340);ctx.quadraticCurveTo(590,410,800,220);ctx.stroke();ctx.globalAlpha=1;
+   // hazards
+   hazards.forEach(h=>{circle(h.x,h.y,h.r,'#b34b75');circle(h.x,h.y-4,7,'#e7a4bc');ctx.fillStyle='#fff0d9';ctx.fillRect(h.x-7,h.y+5,3,3);ctx.fillRect(h.x+4,h.y+5,3,3)});
+   // mushrooms
+   mushrooms.forEach(m=>{circle(m.x,m.y+5,8,'#e7dfc5');circle(m.x,m.y-2,11,m.gold?'#ffd84d':'#e34d4d');circle(m.x-4,m.y-5,2,'#fff4cf');circle(m.x+4,m.y-1,2,'#fff4cf');if(m.gold){ctx.fillStyle='#fff2a3';ctx.font='14px sans-serif';ctx.fillText('✦',m.x+9,m.y-12)}});
+   // enemies
+   enemies.forEach(e=>{circle(e.x,e.y,e.r,'#6c83a5');circle(e.x-6,e.y-3,4,'#f4f0dc');circle(e.x+6,e.y-3,4,'#f4f0dc');circle(e.x-6,e.y-3,2,'#26354a');circle(e.x+6,e.y-3,2,'#26354a');ctx.strokeStyle='#26354a';ctx.lineWidth=2;ctx.beginPath();ctx.arc(e.x,e.y+4,6,.15,Math.PI-.15);ctx.stroke()});
+   // Teemo-like original scout
+   ctx.save();ctx.translate(player.x,player.y);
+   if(player.face<0)ctx.scale(-1,1);
+   // backpack
+   ctx.fillStyle='#8c6337';ctx.fillRect(-15,-2,9,17);
+   // body and head
+   circle(0,6,11,'#d7a65c');circle(0,-8,13,'#efc98b');
+   // green cap
+   ctx.fillStyle='#7eb64d';ctx.beginPath();ctx.ellipse(0,-17,19,8,0,0,Math.PI*2);ctx.fill();ctx.fillStyle='#9ad46b';ctx.beginPath();ctx.arc(0,-20,11,Math.PI,Math.PI*2);ctx.fill();
+   // ears
+   circle(-12,-10,5,'#d7a65c');circle(12,-10,5,'#d7a65c');
+   // face
+   circle(-5,-8,2.5,'#35291e');circle(5,-8,2.5,'#35291e');
+   ctx.strokeStyle='#70452b';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(0,-3,4,.15,Math-.15);ctx.stroke();
+   // feather
+   ctx.strokeStyle='#e8d66d';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(8,-24);ctx.quadraticCurveTo(20,-37,25,-26);ctx.stroke();
+   ctx.restore();
+   // border
+   ctx.strokeStyle='#a7c878';ctx.lineWidth=5;ctx.strokeRect(2,2,W-4,H-4);
+ }
+ function update(dt){
+   elapsed+=dt;invuln=Math.max(0,invuln-dt);
+   let dx=0,dy=0;
+   if(keys.ArrowLeft||keys.a||keys.A)dx--;if(keys.ArrowRight||keys.d||keys.D)dx++;
+   if(keys.ArrowUp||keys.w||keys.W)dy--;if(keys.ArrowDown||keys.s||keys.S)dy++;
+   if(dx&&dy){dx*=.707;dy*=.707}
+   player.x=clamp(player.x+dx*player.speed*dt,20,W-20);player.y=clamp(player.y+dy*player.speed*dt,30,H-20);
+   if(dx)player.face=dx>0?1:-1;
+   enemies.forEach(e=>{
+     e.phase+=dt;e.x+=e.vx*dt+Math.sin(e.phase*2)*14*dt;e.y+=e.vy*dt+Math.cos(e.phase*1.7)*14*dt;
+     if(e.x<25||e.x>W-25)e.vx*=-1;if(e.y<30||e.y>H-25)e.vy*=-1;
+     e.x=clamp(e.x,25,W-25);e.y=clamp(e.y,30,H-25);
+     if(Math.hypot(e.x-player.x,e.y-player.y)<e.r+13&&invuln<=0){lives--;invuln=1.4;player.x=80;player.y=80;updateHUD();if(lives<=0)end(false)}
+   });
+   hazards=hazards.filter(h=>{
+     if(Math.hypot(h.x-player.x,h.y-player.y)<h.r+12&&invuln<=0){lives--;invuln=1.4;updateHUD();if(lives<=0)end(false);return false}return true;
+   });
+   mushrooms=mushrooms.filter(m=>{
+     if(Math.hypot(m.x-player.x,m.y-player.y)<m.r+13){score+=m.gold?3:1;updateHUD();if(score>=14)end(true);return false}return true;
+   });
+   // occasional new danger-free mushroom if one was lost to a pickup
+   if(mushrooms.length===0&&score<14)end(true);
+   updateHUD();
+ }
+ function loop(now){if(!running)return;const dt=Math.min((now-last)/1000,.04);last=now;update(dt);draw();if(running)requestAnimationFrame(loop)}
+ window.addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();keys[e.key]=true});
+ window.addEventListener('keyup',e=>keys[e.key]=false);
+ document.querySelectorAll('[data-key]').forEach(b=>{
+   const k=b.dataset.key;
+   b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true});
+   ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false));
+ });
+ $('start').addEventListener('click',start);
+ reset();draw();
+})();
+</script>
+</body>
+</html>
