@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>운석 피하기</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    background: #0f1226;
+    color: #e8ecff;
+    font-family: system-ui, -apple-system, "Malgun Gothic", sans-serif;
+  }
+  h1 { font-size: 24px; letter-spacing: 1px; }
+  .hud { display: flex; gap: 24px; font-size: 16px; }
+  .hud b { color: #ffd166; }
+  canvas {
+    background: linear-gradient(#141a3a, #070912);
+    border: 2px solid #2b335f;
+    border-radius: 10px;
+    max-width: 100%;
+    touch-action: none;
+  }
+  .help { font-size: 13px; color: #9aa3d1; }
+</style>
+</head>
+<body>
+  <h1>☄️ 운석 피하기</h1>
+  <div class="hud">
+    <span>점수: <b id="score">0</b></span>
+    <span>최고 점수: <b id="best">0</b></span>
+  </div>
+  <canvas id="game" width="400" height="560"></canvas>
+  <p class="help">← → 방향키 (또는 화면 터치/드래그)로 이동 · 스페이스바로 시작</p>
+
+<script>
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('best');
+
+  const W = canvas.width, H = canvas.height;
+  let best = Number(localStorage.getItem('meteorBest') || 0);
+  bestEl.textContent = best;
+
+  const keys = {};
+  let player, meteors, stars, score, state, spawnTimer, lastTime;
+
+  // 배경 별
+  stars = Array.from({ length: 60 }, () => ({
+    x: Math.random() * W, y: Math.random() * H,
+    s: Math.random() * 1.5 + 0.5, v: Math.random() * 30 + 10
+  }));
+
+  function reset() {
+    player = { x: W / 2, y: H - 50, r: 14, speed: 280 };
+    meteors = [];
+    score = 0;
+    spawnTimer = 0;
+    scoreEl.textContent = 0;
+  }
+
+  function start() {
+    reset();
+    state = 'play';
+    lastTime = performance.now();
+  }
+
+  function spawnMeteor() {
+    const r = Math.random() * 14 + 10;
+    const difficulty = 1 + score / 30;
+    meteors.push({
+      x: Math.random() * (W - r * 2) + r,
+      y: -r,
+      r,
+      vy: (Math.random() * 80 + 120) * difficulty,
+      vx: (Math.random() - 0.5) * 60,
+      rot: Math.random() * Math.PI
+    });
+  }
+
+  function update(dt) {
+    stars.forEach(s => { s.y += s.v * dt; if (s.y > H) { s.y = 0; s.x = Math.random() * W; } });
+    if (state !== 'play') return;
+
+    if (keys['ArrowLeft'] || keys['a']) player.x -= player.speed * dt;
+    if (keys['ArrowRight'] || keys['d']) player.x += player.speed * dt;
+    player.x = Math.max(player.r, Math.min(W - player.r, player.x));
+
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnMeteor();
+      spawnTimer = Math.max(0.18, 0.7 - score * 0.008);
+    }
+
+    for (let i = meteors.length - 1; i >= 0; i--) {
+      const m = meteors[i];
+      m.y += m.vy * dt;
+      m.x += m.vx * dt;
+      m.rot += dt * 2;
+      if (m.y - m.r > H) {
+        meteors.splice(i, 1);
+        score++;
+        scoreEl.textContent = score;
+        continue;
+      }
+      const dx = m.x - player.x, dy = m.y - player.y;
+      if (Math.hypot(dx, dy) < m.r + player.r - 4) gameOver();
+    }
+  }
+
+  function gameOver() {
+    state = 'over';
+    if (score > best) {
+      best = score;
+      localStorage.setItem('meteorBest', best);
+      bestEl.textContent = best;
+    }
+  }
+
+  function drawPlayer() {
+    const { x, y, r } = player;
+    ctx.fillStyle = '#5ce1e6';
+    ctx.beginPath();
+    ctx.moveTo(x, y - r * 1.3);
+    ctx.lineTo(x + r, y + r);
+    ctx.lineTo(x, y + r * 0.5);
+    ctx.lineTo(x - r, y + r);
+    ctx.closePath();
+    ctx.fill();
+    // 불꽃
+    ctx.fillStyle = Math.random() > 0.5 ? '#ff9f1c' : '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(x - 5, y + r * 0.7);
+    ctx.lineTo(x + 5, y + r * 0.7);
+    ctx.lineTo(x, y + r + 10 + Math.random() * 6);
+    ctx.fill();
+  }
+
+  function drawMeteor(m) {
+    ctx.save();
+    ctx.translate(m.x, m.y);
+    ctx.rotate(m.rot);
+    ctx.fillStyle = '#a0522d';
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const rr = m.r * (i % 2 ? 0.85 : 1);
+      ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#6b3410';
+    ctx.beginPath();
+    ctx.arc(m.r * 0.3, -m.r * 0.2, m.r * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawText(lines) {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = 'center';
+    lines.forEach(([text, size, color], i) => {
+      ctx.font = `bold ${size}px system-ui, "Malgun Gothic", sans-serif`;
+      ctx.fillStyle = color;
+      ctx.fillText(text, W / 2, H / 2 - 30 + i * 40);
+    });
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#fff';
+    stars.forEach(s => ctx.fillRect(s.x, s.y, s.s, s.s));
+
+    if (state !== 'ready') {
+      meteors.forEach(drawMeteor);
+      drawPlayer();
+    }
+
+    if (state === 'ready') {
+      drawText([['운석 피하기', 32, '#ffd166'], ['스페이스바 또는 터치로 시작', 16, '#e8ecff']]);
+    } else if (state === 'over') {
+      drawText([['게임 오버!', 32, '#ff6b6b'], [`점수: ${score}`, 20, '#e8ecff'], ['스페이스바 또는 터치로 다시 시작', 15, '#9aa3d1']]);
+    }
+  }
+
+  function loop(now) {
+    const dt = Math.min((now - (lastTime || now)) / 1000, 0.05);
+    lastTime = now;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // 키보드
+  window.addEventListener('keydown', e => {
+    keys[e.key] = true;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (state !== 'play') start();
+    }
+  });
+  window.addEventListener('keyup', e => { keys[e.key] = false; });
+
+  // 터치/마우스: 누른 위치로 따라가기
+  function pointerMove(e) {
+    if (state !== 'play') return;
+    const rect = canvas.getBoundingClientRect();
+    player.x = (e.clientX - rect.left) * (W / rect.width);
+  }
+  canvas.addEventListener('pointerdown', e => {
+    if (state !== 'play') start();
+    pointerMove(e);
+  });
+  canvas.addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'touch') pointerMove(e); });
+
+  reset();
+  state = 'ready';
+  requestAnimationFrame(loop);
+</script>
+</body>
+</html>
